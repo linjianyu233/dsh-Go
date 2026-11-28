@@ -197,6 +197,8 @@ class WakeWordService : Service() {
         var batchBytes = 0
         var active = false
         var quietSince = 0L
+        var frames = 0
+        var peak = 0.0
 
         fun flush() {
             if (batchBytes > 0) {
@@ -225,15 +227,32 @@ class WakeWordService : Service() {
                 for (i in 0 until n) {
                     val sample = frame[i].toInt()
                     energy += sample.toDouble() * sample
+                }
+                val rms = sqrt(energy / n)
+                // Bring speech up to the model's level; leave silence as it is.
+                val gain = when {
+                    rms < AGC_FLOOR -> 1.0
+                    rms < AGC_TARGET -> (AGC_TARGET / rms).coerceAtMost(AGC_MAX)
+                    else -> 1.0
+                }
+                for (i in 0 until n) {
+                    val sample = (frame[i] * gain).toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                     bytes[2 * i] = sample.toByte()
                     bytes[2 * i + 1] = (sample shr 8).toByte()
                 }
-                val rms = sqrt(energy / n)
+                frames++
+                if (rms > peak) peak = rms
+                if (frames % 250 == 0) {
+                    Log.i(TAG, "level peak=$peak gate=${if (active) "open" else "closed"}")
+                    peak = 0.0
+                }
                 val now = SystemClock.elapsedRealtime()
                 val chunk = bytes.copyOf(n * 2)
                 if (rms >= GATE_RMS) {
                     if (!active) {
                         active = true
+                        Log.i(TAG, "gate open rms=${rms.toInt()}")
                         for (old in preRoll) add(old, old.size)
                         preRoll.clear()
                     }
@@ -244,6 +263,7 @@ class WakeWordService : Service() {
                     if (quietSince == 0L) quietSince = now
                     if (now - quietSince >= SILENCE_MS) {
                         active = false
+                        Log.i(TAG, "gate close")
                         flush()
                         WakeWordPlugin.emitReset()
                         quietSince = 0
@@ -344,9 +364,14 @@ class WakeWordService : Service() {
         private const val OPENING_MS = 4_000L
 
         /** Above speech: silence never reaches the model, so an idle phone costs almost nothing. */
-        private const val GATE_RMS = 300.0
-        private const val PRE_ROLL = 15
-        private const val SILENCE_MS = 600L
+        private const val GATE_RMS = 100.0
+        private const val PRE_ROLL = 25
+        private const val SILENCE_MS = 1_200L
+
+        /** The phone's mic is quiet at arm's length; the KWS model expects normal speech. */
+        private const val AGC_FLOOR = 25.0
+        private const val AGC_TARGET = 1_500.0
+        private const val AGC_MAX = 8.0
         private const val BATCH_BYTES = RATE / 10 * 2 // 100 ms of PCM16
         const val ACTION_STOP = "io.github.ccch1mneyyy.dsh_app.action.WAKE_STOP"
         const val EXTRA_WAKE = "io.github.ccch1mneyyy.dsh_app.extra.WAKE"

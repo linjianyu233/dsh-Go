@@ -110,6 +110,7 @@ class WakeWord {
       );
       await _methods.invokeMethod('listening', <String, Object?>{'on': true});
       await _methods.invokeMethod('ready');
+      debugPrint('wake kws ready');
     } catch (error) {
       debugPrint('wake start: $error');
     } finally {
@@ -128,8 +129,12 @@ class WakeWord {
     await _methods.invokeMethod('stop');
   }
 
+  int _frameCount = 0;
+
   void _onFrame(dynamic frame) {
     if (frame is Uint8List) {
+      _frameCount++;
+      if (_frameCount == 1 || _frameCount % 500 == 0) debugPrint('wake pcm frames=$_frameCount');
       _worker?.feed(frame);
     } else if (frame is String && frame == 'reset') {
       _worker?.reset();
