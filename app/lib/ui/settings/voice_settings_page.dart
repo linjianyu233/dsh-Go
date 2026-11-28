@@ -13,6 +13,7 @@ import '../../state/streaming_asr_state.dart' show SystemAsrReadiness, ohosStrea
 import '../../state/voice_model_state.dart';
 import '../../state/voice_settings.dart';
 import '../../state/voice_state.dart';
+import '../../wake/wake_settings_section.dart';
 import '../common/app_dialog.dart';
 import '../companion/companion_voice_page.dart';
 import '../providers/provider_widgets.dart';
@@ -136,6 +137,7 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
     return AppPage.list(
       title: l10n.voiceSettingsTitle,
       children: [
+        const WakeSettingsSection(),
         SettingsSection(
           title: l10n.speechReadSection,
           footer: Text(l10n.speechReadFooter),

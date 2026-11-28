@@ -37,6 +37,7 @@ import '../../state/app_notes.dart';
 import '../../state/notify_state.dart';
 import '../../state/voice_settings.dart';
 import '../../state/voice_state.dart';
+import '../../wake/wake_state.dart';
 import '../chat/voice/voice_bridge.dart';
 import '../companion/companion_ask.dart';
 import '../companion/companion_stage.dart';
@@ -389,6 +390,10 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    final conversation = widget.conversation;
+    if (_call.ended == CallEnd.background && conversation is ChatCallConversation) {
+      interruptedCallSession.value = conversation.sessionId;
+    }
     unawaited(_live?.stop());
     _leave?.cancel();
     _enter.dispose();

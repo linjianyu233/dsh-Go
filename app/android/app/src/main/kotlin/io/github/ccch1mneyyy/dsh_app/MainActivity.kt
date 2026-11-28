@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -29,6 +30,7 @@ import io.github.ccch1mneyyy.dsh_app.remote.RemoteBackgroundService
 import io.github.ccch1mneyyy.dsh_app.runtime.AndroidBackgroundProtection
 import io.github.ccch1mneyyy.dsh_app.runtime.LaunchStart
 import io.github.ccch1mneyyy.dsh_app.text.CachedTextActions
+import io.github.ccch1mneyyy.dsh_app.wake.WakeWordService
 import java.lang.ref.WeakReference
 import java.util.TimeZone
 
@@ -58,7 +60,36 @@ class MainActivity : FlutterActivity() {
     override fun getMetaData(): Bundle? =
         packageManager.getActivityInfo(ComponentName(this, MainActivity::class.java), PackageManager.GET_META_DATA).metaData
 
+    private var wakeUnlockPending = false
+
+    /**
+     * A wake may arrive with the screen locked: turn it on, put the activity
+     * above the keyguard, and ask the system to show its unlock prompt. A secure
+     * keyguard still requires the person to unlock; the call is behind it.
+     */
+    private fun showWakeOnLockScreen() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (keyguard?.isKeyguardLocked != true) return
+        wakeUnlockPending = true
+        window.decorView.post {
+            if (!wakeUnlockPending) return@post
+            wakeUnlockPending = false
+            runCatching { keyguard.requestDismissKeyguard(this@MainActivity, null) }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        val wake = intent.getBooleanExtra(WakeWordService.EXTRA_WAKE, false)
+        super.onNewIntent(intent)
+        if (wake) showWakeOnLockScreen()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Read before super: the wake plugin consumes the extra while attaching.
+        val wake = intent?.getBooleanExtra(WakeWordService.EXTRA_WAKE, false) == true
         // 「打开 App 时自动启动」: DSH boots while Flutter starts, not after its first frame.
         LaunchStart.onActivityCreate(this)
         // 启动画面: the first activity of a cold start hands the system's launch window to Dart's.
@@ -70,6 +101,7 @@ class MainActivity : FlutterActivity() {
             intent.replaceExtras(Bundle())
         }
         super.onCreate(savedInstanceState)
+        if (wake) showWakeOnLockScreen()
         // Fully transparent system bars, no OEM scrim behind the gesture handle.
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT

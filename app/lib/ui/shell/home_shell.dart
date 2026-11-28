@@ -16,6 +16,9 @@ import '../../pets/overlay_channel.dart' show petOverlayChannelProvider;
 import '../../pets/pet_overlay_bridge.dart';
 import '../../state/adaptive_layout_state.dart';
 import '../../state/android_features.dart';
+import '../../state/connection_state.dart';
+import '../../wake/wake_session.dart';
+import '../../wake/wake_state.dart';
 import '../../state/drawer_view_state.dart' show drawerSelectionProvider;
 import '../../state/quick_panel_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
@@ -38,6 +41,7 @@ import '../remote/host_switcher.dart' show showHostSheet;
 import '../remote/remote_screen.dart';
 import '../safe_mode/safe_mode_notice_listener.dart';
 import '../session/session_detail_page.dart';
+import '../speech/voice_call_page.dart';
 import '../settings/search/settings_search_page.dart';
 import '../settings/settings_screen.dart';
 import '../share_code/share_code_host.dart';
@@ -86,7 +90,7 @@ class HomeShell extends ConsumerStatefulWidget {
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateMixin {
+class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _drawer = AnimationController(
     vsync: this,
     duration: AppMotion.emphasized,
@@ -121,15 +125,74 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     _petSettings = ref.read(petOverlayChannelProvider).settingsRequests.listen((_) {
       if (mounted) unawaited(PetSettingsPage.open(context));
     });
+    wakePending.addListener(_wakeRequested);
+    interruptedCallSession.addListener(_resumeInterruptedCall);
+    WidgetsBinding.instance.addObserver(this);
+    // The engine may still be connecting when a wake arrives (a cold start, a
+    // phone task that just ended): keep the wake until it can make the call.
+    ref.listenManual(activeConnectionProvider, (_, next) {
+      if (next.value != null && wakePending.value > 0) unawaited(_wakeRequested());
+    });
+    if (wakePending.value > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _wakeRequested());
+    }
   }
 
   @override
   void dispose() {
+    wakePending.removeListener(_wakeRequested);
+    interruptedCallSession.removeListener(_resumeInterruptedCall);
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_petSettings?.cancel());
     _drawer.dispose();
     _quickPanel.dispose();
     _identityBar.dispose();
     super.dispose();
+  }
+
+  bool _waking = false;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _resumeInterruptedCall();
+      if (wakePending.value > 0) unawaited(_wakeRequested());
+    }
+  }
+
+  /// A call ended only because a phone task brought another app forward: back
+  /// in DSH Go, continue it in the same conversation instead of the chat.
+  void _resumeInterruptedCall() {
+    final id = interruptedCallSession.value;
+    if (id == null || !mounted) return;
+    interruptedCallSession.value = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(openChatCall(context, title: voiceSessionTitle, session: () async => id));
+    });
+  }
+
+  // The wake word asked for a call: talk in the person's dedicated 语音助手
+  // conversation, creating it on the first wake and reusing it after that.
+  Future<void> _wakeRequested() async {
+    if (_waking || wakePending.value == 0) return;
+    final since = wakePendingSince;
+    if (since != null && DateTime.now().difference(since) > const Duration(seconds: 20)) {
+      wakePending.value = 0;
+      wakePendingSince = null;
+      return;
+    }
+    _waking = true;
+    try {
+      if (!mounted) return;
+      final id = await WakeSession.ensure(ref);
+      if (id == null || !mounted) return; // no connection yet: keep the wake for the retry
+      wakePending.value = 0;
+      wakePendingSince = null;
+      await openChatCall(context, title: voiceSessionTitle, session: () async => id);
+    } finally {
+      _waking = false;
+    }
   }
 
   /// 320 of list, plus the cutout or navigation bar it covers on a phone on

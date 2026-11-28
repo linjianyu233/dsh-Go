@@ -18,6 +18,7 @@ import 'ui/fx/waves/distortion_wave.dart';
 import 'ui/settings/font_licenses.dart';
 import 'ui/tavern/tavern_home_page.dart';
 import 'ui/theme/theme.dart';
+import 'wake/wake_word.dart';
 
 Future<void> main() => runWithFrameProbe(_startApp);
 
@@ -41,4 +42,5 @@ Future<void> _startApp() async {
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(dshSystemOverlay(PlatformDispatcher.instance.platformBrightness));
   runApp(const ProviderScope(child: DshApp()));
+  unawaited(WakeWord.instance.bootstrap());
 }
