@@ -16,6 +16,9 @@ class WakeWordWorker {
 
   void feed(Uint8List pcm) => _out.send(pcm);
 
+  /// The capture went quiet; drop the streaming decoder state.
+  void reset() => _out.send('reset');
+
   void stop() {
     _out.send(const <Object>['stop']);
     _isolate.kill(priority: Isolate.immediate);
@@ -87,15 +90,15 @@ void _entry(List<Object> args) {
             joiner: '$modelDir/joiner.onnx',
           ),
           tokens: '$modelDir/tokens.txt',
-          numThreads: 2,
+          numThreads: 1,
           provider: 'cpu',
           debug: false,
         ),
         keywordsFile: '$modelDir/keywords.txt',
-        keywordsScore: 1.5,
-        keywordsThreshold: 0.15,
+        keywordsScore: 1.8,
+        keywordsThreshold: 0.10,
         maxActivePaths: 4,
-        numTrailingBlanks: 2,
+        numTrailingBlanks: 1,
       ),
     );
     stream = spotter.createStream(keywords: keywords);
@@ -120,6 +123,8 @@ void _entry(List<Object> args) {
       } catch (error) {
         out.send(<Object>['error', '$error']);
       }
+    } else if (message is String && message == 'reset') {
+      if (spotter != null && stream != null) spotter!.reset(stream!);
     } else if (message is List && message.isNotEmpty && message[0] == 'stop') {
       spotter?.free();
       spotter = null;

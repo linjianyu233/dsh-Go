@@ -210,6 +210,11 @@ class WakeWordPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHan
             main.post { instance?.sink?.success(copy) }
         }
 
+        /** The audio went quiet: the spotter's streaming state is no longer meaningful. */
+        fun emitReset() {
+            main.post { instance?.sink?.success("reset") }
+        }
+
         fun statusChanged() {
             instance?.methods?.invokeMethod(
                 "status",

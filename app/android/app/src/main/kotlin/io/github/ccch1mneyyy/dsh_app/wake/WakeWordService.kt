@@ -18,7 +18,10 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
+import java.util.ArrayDeque
+import kotlin.math.sqrt
 import io.github.ccch1mneyyy.dsh_app.DshFlutterEngine
 import io.github.ccch1mneyyy.dsh_app.MainActivity
 import io.github.ccch1mneyyy.dsh_app.nativemedia.MicArbiter
@@ -189,20 +192,71 @@ class WakeWordService : Service() {
     private fun readLoop(r: AudioRecord) {
         val frame = ShortArray(RATE / 50) // 20 ms
         val bytes = ByteArray(frame.size * 2)
+        val batch = ByteArray(BATCH_BYTES)
+        val preRoll = ArrayDeque<ByteArray>()
+        var batchBytes = 0
+        var active = false
+        var quietSince = 0L
+
+        fun flush() {
+            if (batchBytes > 0) {
+                WakeWordPlugin.emitPcm(batch.copyOf(batchBytes), batchBytes)
+                batchBytes = 0
+            }
+        }
+
+        fun add(source: ByteArray, length: Int) {
+            var offset = 0
+            while (offset < length) {
+                val take = minOf(length - offset, batch.size - batchBytes)
+                System.arraycopy(source, offset, batch, batchBytes, take)
+                batchBytes += take
+                offset += take
+                if (batchBytes == batch.size) flush()
+            }
+        }
+
         try {
             while (running && record === r) {
                 val n = r.read(frame, 0, frame.size)
                 if (n < 0) break
                 if (n == 0) continue
+                var energy = 0.0
                 for (i in 0 until n) {
                     val sample = frame[i].toInt()
+                    energy += sample.toDouble() * sample
                     bytes[2 * i] = sample.toByte()
                     bytes[2 * i + 1] = (sample shr 8).toByte()
                 }
-                WakeWordPlugin.emitPcm(bytes, n * 2)
+                val rms = sqrt(energy / n)
+                val now = SystemClock.elapsedRealtime()
+                val chunk = bytes.copyOf(n * 2)
+                if (rms >= GATE_RMS) {
+                    if (!active) {
+                        active = true
+                        for (old in preRoll) add(old, old.size)
+                        preRoll.clear()
+                    }
+                    quietSince = 0
+                    add(chunk, chunk.size)
+                } else if (active) {
+                    add(chunk, chunk.size)
+                    if (quietSince == 0L) quietSince = now
+                    if (now - quietSince >= SILENCE_MS) {
+                        active = false
+                        flush()
+                        WakeWordPlugin.emitReset()
+                        quietSince = 0
+                    }
+                } else {
+                    preRoll.addLast(chunk)
+                    if (preRoll.size > PRE_ROLL) preRoll.removeFirst()
+                }
             }
         } catch (error: Throwable) {
             Log.w(TAG, "mic: $error")
+        } finally {
+            flush()
         }
     }
 
@@ -288,6 +342,12 @@ class WakeWordService : Service() {
         private const val NOTIFICATION_ID = 4242
         private const val OPENING = "opening"
         private const val OPENING_MS = 4_000L
+
+        /** Above speech: silence never reaches the model, so an idle phone costs almost nothing. */
+        private const val GATE_RMS = 300.0
+        private const val PRE_ROLL = 15
+        private const val SILENCE_MS = 600L
+        private const val BATCH_BYTES = RATE / 10 * 2 // 100 ms of PCM16
         const val ACTION_STOP = "io.github.ccch1mneyyy.dsh_app.action.WAKE_STOP"
         const val EXTRA_WAKE = "io.github.ccch1mneyyy.dsh_app.extra.WAKE"
 

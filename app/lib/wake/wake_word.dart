@@ -129,7 +129,11 @@ class WakeWord {
   }
 
   void _onFrame(dynamic frame) {
-    if (frame is Uint8List) _worker?.feed(frame);
+    if (frame is Uint8List) {
+      _worker?.feed(frame);
+    } else if (frame is String && frame == 'reset') {
+      _worker?.reset();
+    }
   }
 
   void _onHit(String keyword) {
